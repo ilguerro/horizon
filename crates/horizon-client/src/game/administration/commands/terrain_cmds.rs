@@ -497,6 +497,8 @@ impl Game<'_> {
                 // The hook may borrow the live level mutably. Keep a read-only
                 // view of the location for this roll rather than borrow Game.
                 let mut chunks = horizon_client::chunk_map::ChunkMap::default();
+                // An aliased level's copy reads the location at any alias, as the level does.
+                chunks.set_alias(self.world.chunks.alias().clone());
                 for (&key, chunk) in self.world.chunks.iter() {
                     chunks.insert(key, chunk.clone());
                 }
@@ -718,13 +720,7 @@ impl Game<'_> {
                     if self.slot_accepts(&slot, item.as_ref())
                         && self.slot_set_minted_by_command(&slot, item.clone(), None)
                     {
-                        used.push(item.unwrap_or(ItemStack {
-                            stack_id: horizon_core::provenance::StackId::NONE,
-                            item: "minecraft:air".into(),
-                            count: 0,
-                            damage: 0,
-                            extra: None,
-                        }));
+                        used.push(item.unwrap_or_else(|| ItemStack::new("minecraft:air", 0)));
                     }
                 }
             }
