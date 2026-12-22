@@ -91,7 +91,9 @@ pub(super) fn player_for(
             && horizon_client::mobs::bee::get(m).and_then(|b| b.angry_at) == Some(Who::Player));
     let targeting = m.ai.target == Some(Who::Player)
         || angry
+        // A nautilus remembers its hits by UUID (above), not its last attacker.
         || m.ai.last_hurt_by == Some(Who::Player)
+            && !horizon_client::mobs::nautilus::is_nautilus(m.species())
             && (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) <= 100;
     // Keep an absent guest's slot empty until the goals release it. A new
     // connection can take that slot only for the same UUID. An explicit
