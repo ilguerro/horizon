@@ -12,7 +12,6 @@ impl Launcher {
             && (self.owner == Some(false) || sign_in_preview())
             && (self.owner_screen_open || !self.settings.owner_notice_seen || sign_in_preview())
             && !self.asking_consent()
-            && self.opening.is_none()
     }
 
     /// Opens the screen and starts the sign-in on it; a sign-in already under way (its code on
@@ -88,8 +87,6 @@ impl Launcher {
                 .p(px(18.))
                 .rounded(px(theme::night::RADIUS_CONTROL))
                 .bg(plate::alpha(n.card_hi, n.card_hi_alpha))
-                .border_1()
-                .border_color(plate::alpha(n.stroke, n.stroke_alpha))
         };
         body = match state {
             Shown::Code(uri, user_code) => {
@@ -238,7 +235,6 @@ impl Launcher {
             theme::night::PIXEL_CORNER,
             2,
             Some(plate::alpha(n.card, 0.98)),
-            Some((plate::alpha(n.stroke, 2. * n.stroke_alpha), 1.)),
         )
         .flex()
         .flex_col()

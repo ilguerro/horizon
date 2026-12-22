@@ -130,8 +130,6 @@ impl Launcher {
                 .h(px(92.))
                 .rounded(px(10.))
                 .bg(gpui::rgb(p.page))
-                .border_1()
-                .border_color(gpui::rgb(theme::night::over(p.stroke, 0.3, p.page)))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -143,9 +141,7 @@ impl Launcher {
                         .h(px(14.))
                         .w_full()
                         .rounded(px(4.))
-                        .bg(gpui::rgb(theme::night::over(p.card, p.card_alpha, p.page)))
-                        .border_1()
-                        .border_color(gpui::rgb(theme::night::over(p.stroke, 0.4, p.page))),
+                        .bg(gpui::rgb(theme::night::over(p.card, p.card_alpha, p.page))),
                 )
                 .child(
                     div()
@@ -175,12 +171,7 @@ impl Launcher {
                 .p(px(4.))
                 .rounded(px(14.))
                 .cursor_pointer()
-                .border_2()
-                .border_color(if chosen {
-                    t.accent
-                } else {
-                    gpui::transparent_black()
-                })
+                .when(chosen, |d| d.bg(ui::white(0.10)))
                 .when(!chosen, |d| d.hover(|s| s.bg(ui::white(0.06))))
                 .child(preview)
                 .child(
@@ -305,8 +296,6 @@ impl Launcher {
                 )
                 .size(px(SWATCH))
                 .bg(face)
-                .border_2()
-                .border_color(if chosen { t.ink } else { t.outline })
                 .cursor_pointer()
                 .when(chosen, |d| {
                     d.flex()
@@ -563,7 +552,7 @@ impl Launcher {
             .when(unused.is_some(), |d| d.opacity(0.4))
             .child(track)
             .child(
-                ui::text(13., FontWeight::NORMAL, 0.6)
+                ui::tabular(ui::text(13., FontWeight::NORMAL, 0.6))
                     .w(px(48.))
                     .text_right()
                     .child(shown),
@@ -670,7 +659,7 @@ impl Launcher {
     }
 
     /// Reset the look: the theme, accent, glass, blur and Home's background go back
-    /// to how Horizon ships. Language, while playing and the opening are not the look and stay.
+    /// to how Horizon ships. Language and while playing are not the look and stay.
     pub(super) fn reset_look_row(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         ui::setting_row(
@@ -736,7 +725,6 @@ impl Launcher {
         let current = self.settings.accent.hue();
         let area = self.hue_area.clone();
         let ink = t.ink;
-        let outline = t.outline;
         // Hues per painted quad: 60 of them, fine enough at this width.
         const STEPS: usize = 60;
         div()
@@ -744,8 +732,6 @@ impl Launcher {
             .flex_none()
             .w(px(STRIP))
             .h(px(SWATCH))
-            .border_2()
-            .border_color(outline)
             .cursor_pointer()
             .child(
                 canvas(
@@ -993,7 +979,6 @@ mod tests {
             theme_accents: [("sunrise".to_string(), Accent::TEAL)].into(),
             reduce_motion: Some(true),
             language: Some(i18n::Language::French),
-            skip_opening: true,
             game_args: "-Xmx4G".into(),
             while_playing: backend::WhilePlaying::Hide,
             ..Default::default()
@@ -1006,7 +991,6 @@ mod tests {
             (None, None, None, None)
         );
         assert_eq!(s.language, Some(i18n::Language::French));
-        assert!(s.skip_opening);
         assert_eq!(s.game_args, "-Xmx4G");
         assert_eq!(s.while_playing, backend::WhilePlaying::Hide);
         // Motion is accessibility, not the look: a reset never turns it back on.

@@ -258,6 +258,7 @@ impl Launcher {
             .child(
                 ui::icon_button(
                     "create-close",
+                    tr("Close"),
                     "cancel-01",
                     36.,
                     18.,
@@ -538,7 +539,14 @@ impl Launcher {
                     ),
             )
             .child(
-                ui::toggle("create-accounts", check, self.look.accent, self.look.on_accent, &t)
+                ui::toggle(
+                    "create-accounts",
+                    tr("Check Minecraft accounts"),
+                    check,
+                    self.look.accent,
+                    self.look.on_accent,
+                    &t,
+                )
                     .on_click(set(cx, |c| c.check_accounts = !c.check_accounts)),
             );
 
@@ -621,6 +629,7 @@ impl Launcher {
                 chip = chip.child(
                     ui::icon_button(
                         SharedString::from(format!("create-friend-remove-{i}")),
+                        trf("Remove {name}", &[("name", name)]),
                         "cancel-01",
                         28.,
                         14.,
@@ -754,6 +763,7 @@ impl Launcher {
             .hover(|s| s.text_color(white(ink::FULL)))
             .child(tr("Read it"))
             .on_click(|_, _, cx| cx.open_url(servers::EULA_URL));
+        let read = keyboard(read, &self.theme);
         // What is happening, between the EULA and the buttons (not in the mockup).
         let status = if creating {
             let last = self.servers.job_log.back().cloned().unwrap_or_default();
