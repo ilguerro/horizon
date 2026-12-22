@@ -1160,6 +1160,8 @@ def level_guest_end(host, guest, out):
     guest.wait(40)
     reply = server_reply(guest, 'execute if entity @e[tag=e2e_gw,x=98,y=49,z=2,dx=4,dy=3,dz=3]', 'Test')
     # Facing the sand at the exit, once the chat has faded: what the guest's window draws there.
+    # On a floor: a client doesn't get NoGravity for arrows and falling blocks, and drops them out of view.
+    guest('command', command='fill 97 49 2 103 49 5 minecraft:obsidian')
     guest.wait(200)
     guest.raw('look-at', 100.5, 50.49, 3.5)
     guest.wait(10)
