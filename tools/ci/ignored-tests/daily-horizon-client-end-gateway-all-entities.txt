@@ -1,8 +1,12 @@
 # Prepared-resource tests for #15006 (end-gateway-all-entities).
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::end::gateway_entity_tests::a_falling_block_does_not_fall_on_while_its_exit_loads lib daily resources
 horizon-client game::end::gateway_entity_tests::a_falling_block_through_an_end_gateway_keeps_its_motion lib daily resources
 horizon-client game::end::gateway_entity_tests::a_moving_mob_through_an_end_gateway_keeps_its_motion lib daily resources
+horizon-client game::end::gateway_entity_tests::a_passenger_leaves_the_gateway_to_its_vehicle lib daily resources
+horizon-client game::end::gateway_entity_tests::a_rocket_on_its_last_tick_goes_through_before_it_bursts lib daily resources
 horizon-client game::end::gateway_entity_tests::an_arrow_through_an_end_gateway_keeps_its_motion lib daily resources
 horizon-client game::end::gateway_entity_tests::an_experience_orb_through_an_end_gateway_keeps_its_motion lib daily resources
+horizon-client game::end::gateway_entity_tests::llama_spit_flies_through_a_gateway_untouched lib daily resources
 horizon-client game::end::gateway_entity_tests::primed_tnt_holds_its_fuse_while_its_exit_loads lib daily resources
 horizon-client game::end::gateway_entity_tests::primed_tnt_through_an_end_gateway_keeps_its_motion lib daily resources

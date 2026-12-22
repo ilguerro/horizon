@@ -176,7 +176,7 @@ fn game_gateway_phases() -> [[i32; 2]; 4] {
         game.handle_end_gateway_portals();
         rows[tick * 2] = counters(&game);
         assert_eq!(rows[tick * 2], [4 - tick as i32, 5 - tick as i32]);
-        game.handle_end_gateway_portals_phase(true);
+        game.handle_end_gateway_portals_phase(crate::game::entity::GatewayPhase::AfterMove);
         rows[tick * 2 + 1] = counters(&game);
         assert_eq!(rows[tick * 2 + 1], [4 - tick as i32, 4 - tick as i32]);
     }

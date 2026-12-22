@@ -55,6 +55,8 @@ fn a_servers_stonecutter_list_is_the_one_listed() {
         item: &item,
         category: &|_| None,
         tag: &|_| Vec::new(),
+        dye: None,
+        stack: None,
     }
     .stonecutting(&properties.stonecutter, true, &|sent| {
         item(sent.item).map(|n| ItemStack::new(&n, sent.count as u32))
@@ -323,6 +325,7 @@ fn a_remote_players_list_on_the_host_is_the_clients() {
             vec![names[1].to_owned(), names[2].to_owned()],
         )])),
         None,
+        None,
     );
     let files = [
         (
@@ -381,6 +384,8 @@ fn a_remote_players_list_on_the_host_is_the_clients() {
         item: &item,
         category: &|_| None,
         tag: &tag,
+        dye: None,
+        stack: None,
     }
     .stonecutting(&packet.stonecutter, true, &|sent| {
         Some(crate::item_sync::from_network(
@@ -505,6 +510,8 @@ fn table_after(
         item: &item,
         category: &|_| None,
         tag: &tag,
+        dye: None,
+        stack: None,
     };
     properties.stonecutting_table(received, &names, &|_| None)
 }

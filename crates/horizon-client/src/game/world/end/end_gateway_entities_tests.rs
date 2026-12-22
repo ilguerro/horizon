@@ -142,11 +142,8 @@ fn primed_tnt_through_an_end_gateway_keeps_its_motion() {
     assert_moved(tnt.position, tnt.velocity, Vec3::new(0.2, 0.1, 0.0));
 }
 
-#[test]
-#[ignore = "daily"]
-fn a_falling_block_through_an_end_gateway_keeps_its_motion() {
-    let mut resources = None;
-    let mut game = world(&mut resources);
+/// Sand in the gateway, moving; its id.
+fn add_sand(game: &mut Game<'_>) -> u32 {
     let state = game
         .pack
         .assets
@@ -176,7 +173,18 @@ fn a_falling_block_through_an_end_gateway_keeps_its_motion() {
         stuck: Vec3::ZERO,
         damage,
         saved: None,
+        support: Default::default(),
+        size_answer: None,
     });
+    id
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_through_an_end_gateway_keeps_its_motion() {
+    let mut resources = None;
+    let mut game = world(&mut resources);
+    let id = add_sand(&mut game);
     through(&mut game);
     let falling = game
         .falling
@@ -260,4 +268,99 @@ fn primed_tnt_holds_its_fuse_while_its_exit_loads() {
         .find(|t| t.id == id)
         .expect("it arrived alive");
     assert_eq!(tnt.position, exit());
+}
+
+/// A falling block whose exit has not loaded yet waits: it must not fall on,
+/// and land, at the source gateway.
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_does_not_fall_on_while_its_exit_loads() {
+    let mut resources = None;
+    let mut game = world(&mut resources);
+    game.world.chunks.remove(&(EXIT[0] >> 4, EXIT[2] >> 4));
+    let id = add_sand(&mut game);
+    through(&mut game);
+    assert!(game.waiting_at_gateway(id));
+    let i = game.falling.iter().position(|f| f.id == id).unwrap();
+    let before = game.falling[i].position;
+    game.tick_one_falling(i, &[]).unwrap();
+    let sand = game.falling.iter().find(|f| f.id == id).unwrap();
+    assert_eq!((sand.position, sand.age), (before, 0));
+}
+
+/// `FireworkRocketEntity.tick`: `Entity.baseTick` handles the portal before the
+/// life count, so a rocket on its last tick bursts at the exit.
+#[test]
+#[ignore = "daily"]
+fn a_rocket_on_its_last_tick_goes_through_before_it_bursts() {
+    for exit_loaded in [true, false] {
+        let mut resources = None;
+        let mut game = world(&mut resources);
+        if !exit_loaded {
+            game.world.chunks.remove(&(EXIT[0] >> 4, EXIT[2] >> 4));
+        }
+        let at = Vec3::new(40.5, 64.3, 8.5);
+        let mut rocket = crate::game::fireworks::Rocket::remote(71, at, Vec3::ZERO);
+        rocket.attached = false;
+        rocket.attached_to = None;
+        (rocket.life, rocket.lifetime) = (10, 10);
+        game.next_entity = 71;
+        game.rockets.push(rocket);
+        // It enters with the move of one tick and goes through in the next.
+        game.find_end_gateway_portals();
+        assert_eq!(game.rockets[0].position, at);
+        game.handle_rocket_gateway_portals();
+        if exit_loaded {
+            assert_eq!(game.rockets[0].position, exit());
+            game.tick_rockets();
+            assert!(game.rockets.is_empty(), "it burst, at the exit");
+        } else {
+            game.tick_rockets();
+            assert_eq!(game.rockets.len(), 1, "it waits for the exit to load");
+            assert_eq!(game.rockets[0].life, 10);
+        }
+    }
+}
+
+/// `Entity.canUsePortal(false)` turns passengers away: a stand that joined
+/// before the boat it rides leaves the gateway to the boat.
+#[test]
+#[ignore = "daily"]
+fn a_passenger_leaves_the_gateway_to_its_vehicle() {
+    for rides in [true, false] {
+        let mut resources = None;
+        let mut game = world(&mut resources);
+        let at = Vec3::new(40.5, 64.0, 8.5);
+        let (stand, boat) = (81, 82);
+        game.next_entity = 82;
+        game.armor_stands
+            .push(horizon_client::entities::ArmorStand::new(stand, at, 0.0));
+        game.boats
+            .push(crate::game::boats::Boat::new(boat, "oak".into(), at, 0.0));
+        if rides {
+            game.link_loaded_passenger(stand, boat);
+        }
+        game.find_end_gateway_portals();
+        let taken = |id| {
+            game.end
+                .gateways
+                .get(&id)
+                .is_some_and(|t| t.clone().travel_with_delay(true, 0).is_some())
+        };
+        // Alone, the stand is first in the gateway and takes it.
+        assert_eq!((taken(stand), taken(boat)), (!rides, rides));
+    }
+}
+
+/// `LlamaSpit.tick` never applies block effects: spit flies on.
+#[test]
+#[ignore = "daily"]
+fn llama_spit_flies_through_a_gateway_untouched() {
+    let mut resources = None;
+    let mut game = world(&mut resources);
+    let at = Vec3::new(40.5, 64.3, 8.5);
+    game.add_projectile(Projectile::new(ProjectileKind::LlamaSpit, at, None));
+    through(&mut game);
+    assert_eq!(game.creatures.projectiles[0].position, at);
+    assert!(game.end.gateways.is_empty());
 }

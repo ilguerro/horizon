@@ -29,9 +29,11 @@ const FLAGS: &str = "-Crelocation-model=pic -Zshare-generics=n -Zdefault-visibil
 /// Guest boundary exports, kept even though they originate in an rlib dependency.
 const GUEST_EXPORTS: &[&str] = &["horizon_layout", "horizon_in", "horizon_hook"];
 
-/// The pinned toolchain's version line, its sysroot's linker, installing it first if needed.
+/// The pinned toolchain's version line, its compiler and its sysroot's linker, installing it
+/// first if needed.
 struct Toolchain {
     version: String,
+    rustc: PathBuf,
     lld: PathBuf,
 }
 
@@ -127,9 +129,11 @@ fn toolchain() -> Result<Toolchain, String> {
         c.args(["--print", "sysroot"]);
         c
     })?;
+    let sysroot = Path::new(sysroot.trim());
     Ok(Toolchain {
         version: format!("{} {}", field("release:")?, field("commit-hash:")?),
-        lld: Path::new(sysroot.trim()).join(format!("lib/rustlib/{host}/bin/rust-lld")),
+        rustc: sysroot.join(format!("bin/rustc{}", std::env::consts::EXE_SUFFIX)),
+        lld: sysroot.join(format!("lib/rustlib/{host}/bin/rust-lld")),
     })
 }
 
@@ -164,6 +168,10 @@ fn cargo_command(
             &format!("profile.{PROFILE}.build-override.codegen-units=1"),
         ])
         .current_dir(root)
+        // The pinned cargo runs `rustc` from PATH, and `rustup run` doesn't put the
+        // toolchain first: another rustc there (Homebrew's) built std with its own
+        // version, so its symbols matched no shipped std. Name the pinned one.
+        .env("RUSTC", &toolchain.rustc)
         .env("CARGO_TARGET_DIR", target_dir)
         .env("CARGO_INCREMENTAL", "0")
         .env("RUSTC_WRAPPER", &exe)
@@ -228,11 +236,18 @@ fn std_member(target_dir: &Path, toolchain: &Toolchain) -> Result<Vec<u8>, Strin
     .map_err(|e| e.to_string())
 }
 
+const WASM_STD_SPEC: crate::cli::Spec = crate::cli::Spec {
+    command: "wasm-std",
+    usage: "cargo horizon-mod wasm-std <out.wasm>",
+    flags: &[],
+    positionals: crate::cli::Positionals::exact(1),
+    passthrough: false,
+};
+
 /// `wasm-std <out>`: the std member the game ships beside its executable.
 pub fn wasm_std(args: &[String]) -> Result<(), String> {
-    let out = args
-        .first()
-        .ok_or("cargo horizon-mod wasm-std <out.wasm>")?;
+    let parsed = WASM_STD_SPEC.parse(args)?;
+    let out = parsed.positionals()[0];
     let toolchain = toolchain()?;
     let target = std::env::current_dir()
         .map_err(|e| e.to_string())?
@@ -242,7 +257,7 @@ pub fn wasm_std(args: &[String]) -> Result<(), String> {
 
 /// Parse the member's manifest as the package will, so a refused one (`[[inject]]` among them)
 /// fails before the build.
-fn validate(manifest: &toml_edit::DocumentMut) -> Result<(), String> {
+fn validate(manifest: &toml_edit::DocumentMut) -> Result<horizon_mod_package::Manifest, String> {
     let mut parsed = manifest.clone();
     if !parsed.contains_key("wasm") {
         let mut wasm = toml_edit::Table::new();
@@ -250,7 +265,7 @@ fn validate(manifest: &toml_edit::DocumentMut) -> Result<(), String> {
         wasm["toolchain"] = toml_edit::value("pending");
         parsed["wasm"] = toml_edit::Item::Table(wasm);
     }
-    horizon_mod_package::Manifest::parse(&parsed.to_string()).map(drop)
+    horizon_mod_package::Manifest::parse(&parsed.to_string())
 }
 
 pub fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
@@ -583,5 +598,34 @@ mod refusal_tests {
         let manifest = "id = 'addon'\nname = 'Addon'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[[inject]]\nid = 'before'\nat = 'game::tick'\nkind = 'head'\nwith = 'before'\n".parse().unwrap();
         let error = super::validate(&manifest).unwrap_err();
         assert!(error.contains("[[inject]] was removed"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod toolchain_tests {
+    use super::*;
+    /// Cargo runs whatever `rustc` comes first on PATH unless told, and a std built by another
+    /// compiler names its symbols differently from the shipped one.
+    #[test]
+    #[ignore = "daily"]
+    fn cargo_compiles_with_the_pinned_rustc_not_the_one_on_path() {
+        let toolchain = Toolchain {
+            version: String::new(),
+            rustc: PathBuf::from("/pinned/bin/rustc"),
+            lld: PathBuf::from("/pinned/rust-lld"),
+        };
+        let command = cargo_command(
+            "build",
+            "member",
+            Path::new("."),
+            Path::new("t"),
+            &toolchain,
+        )
+        .unwrap();
+        let rustc = command
+            .get_envs()
+            .find(|(name, _)| *name == "RUSTC")
+            .and_then(|(_, value)| value);
+        assert_eq!(rustc, Some(toolchain.rustc.as_os_str()));
     }
 }

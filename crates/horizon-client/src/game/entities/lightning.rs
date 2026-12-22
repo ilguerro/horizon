@@ -137,6 +137,26 @@ impl Game<'_> {
             && self.dim != super::Dim::End;
         rain > 0.2 && thunder > 0.9 && weather && !self.world_debug
     }
+    /// A region game's thunder rolls: its own spawning chunks (within 128
+    /// blocks of its players) in entity ticking range, as
+    /// [`Self::tick_thunder`] always did here. The server game's pass rolls
+    /// thunder inside its spawning pass ([`Self::thunder_pass`] there); a
+    /// region's chunks are not that pass's candidates, so the region still
+    /// rolls its own, over the same filtered candidates.
+    pub(super) fn tick_thunder(&mut self) {
+        if !self.thundering_now() {
+            return;
+        }
+        let mut scratch = std::mem::take(&mut self.spawn_scratch);
+        self.spawning_chunks(&self.level_players(), &mut scratch);
+        let levels = self.tickets.levels();
+        scratch
+            .candidates
+            .retain(|&(x, z)| levels.random_ticking(x, z));
+        let chunks = std::mem::take(&mut scratch.candidates);
+        self.spawn_scratch = scratch;
+        self.thunder_pass(&chunks);
+    }
     /// `ServerChunkCache.tickSpawningChunk`'s thunder rolls over `chunks`
     /// (the spawning pass's shuffled candidates, already filtered to
     /// random-ticking chunks), drawing from the level random in chunk
@@ -722,7 +742,9 @@ impl Game<'_> {
                 m.ignite_for_ticks(160);
             }
 
+            let id = m.id;
             m.damage(crate::game::entity::damage_level_of!(self), 5.0, damage);
+            self.settle_creaking_hurt(id);
         }
         for entity in powered {
             self.native_creeper_power(entity, [at[0], at[1], at[2]]);
@@ -746,6 +768,12 @@ impl Game<'_> {
         // over the 40 a vehicle takes) destroys them. Lightning is no fire
         // source, so a TNT cart does not prime. `ExperienceOrb.hurtServer`:
         // 5 damage off 5 health. Last first, since each removes its entry.
+        let source = horizon_client::health::HurtSource {
+            damage_type: "minecraft:lightning_bolt",
+            causing: bolt as i32,
+            direct: bolt as i32,
+            position: Some(at),
+        };
         let mut left = self.thunder_count(strike, ThunderHit::Vehicle)
             + self.thunder_count(strike, ThunderHit::Orb);
         for h in self.entity_handles_rev() {
@@ -765,12 +793,6 @@ impl Game<'_> {
                 EntityHandle::Boat(i) => {
                     let id = self.boats[i].id;
                     let kind = self.boats[i].entity_type();
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(id, &kind, source, vanilla) {
                         self.hurt_boat(i, 5.0, false);
@@ -778,12 +800,6 @@ impl Game<'_> {
                 }
                 EntityHandle::Cart(i) => {
                     let (id, kind) = (self.carts[i].id, self.carts[i].kind.id());
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(id, kind, source, vanilla) {
                         self.hurt_cart(i, 5.0, false, false, CartHit::default());
@@ -791,12 +807,6 @@ impl Game<'_> {
                 }
                 EntityHandle::Orb(i) => {
                     let id = self.orbs[i].id;
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(
                         id,
@@ -823,7 +833,7 @@ impl Game<'_> {
                     if p.fire_ticks == 0
                         && let Err(error) = p.ignite_for_ticks(160)
                     {
-                        g.error = Some(error);
+                        g.error = Some(error.into());
                     }
                 }
                 g.hurt_player_by("minecraft:lightning_bolt", 5.0);
@@ -1482,6 +1492,7 @@ mod tests {
                 armor_toughness: 0.0,
                 knockback_resistance: 0.0,
                 jump_strength: 0.42,
+                spawn_reinforcements: 0.0,
                 attributes: Default::default(),
                 item_stack_limits: Default::default(),
                 attribute_bounds: Default::default(),
