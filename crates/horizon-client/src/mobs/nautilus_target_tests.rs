@@ -35,6 +35,7 @@ fn a_charge_hits_the_entity_in_its_box_not_the_remembered_target() {
         );
         m.ai.target = Some(Who::Mob(2));
         let mut goal = Charge::new(0.5);
+        goal.start = m.position;
         let mut test_level = crate::health::TestLevel::new(1);
         let level = &mut test_level.level();
         let mut cx = Cx {
@@ -42,7 +43,17 @@ fn a_charge_hits_the_entity_in_its_box_not_the_remembered_target() {
             level,
             events: &mut events,
         };
+        assert!(
+            goal.can_continue(&mut m, &mut cx),
+            "it charges until it hits"
+        );
         goal.tick(&mut m, &mut cx);
+        // Its anger names the remembered cow again before the next tick.
+        m.ai.target = Some(Who::Mob(2));
+        assert!(
+            !goal.can_continue(&mut m, &mut cx),
+            "one charge hits once: its cooldown started with the hit"
+        );
     });
     if !ran {
         return;

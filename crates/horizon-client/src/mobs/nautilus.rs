@@ -814,6 +814,9 @@ impl Goal for Charge {
             });
             m.velocity = Vec3::new(m.velocity.x * 0.6, m.velocity.y, m.velocity.z * 0.6);
         }
+        // `ChargeAttack.tick` calls `stop` itself: the cooldown starts with the
+        // hit, so a target its anger picks again can't carry this charge on.
+        m.extra.counter2 = TIME_BETWEEN_ATTACKS;
         if let super::TargetChange::Set(target) = cx.w.change_target(m, true, None) {
             m.ai.target = target;
         }
