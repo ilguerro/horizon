@@ -35,6 +35,7 @@ mod provenance_tests;
 mod shadow_score_tests;
 mod skin_outer_layer_tests;
 mod sound_tests;
+mod tab_sync_tests;
 mod terrain_send_bench;
 mod terrain_view_tests;
 mod timer_stall_tests;
@@ -242,6 +243,64 @@ fn light_broadcast_reaches_direct_holders_once_in_order() {
     assert_eq!(first, second);
     assert!(first_rx.try_recv().is_err());
     assert!(second_rx.try_recv().is_err());
+}
+
+/// On a level with a chunk alias each player holds a chunk at their own alias of it: a block, light
+/// or bulk change reaches them all, whether it was logged at the stored position (a random tick) or
+/// at another player's alias (a placed block).
+#[test]
+fn changes_reach_players_holding_the_chunk_at_another_alias() {
+    use horizon_protocol::ids::play::clientbound::{
+        BLOCK_UPDATE, LEVEL_CHUNK_WITH_LIGHT, LIGHT_UPDATE,
+    };
+    let (mut hub, first) = hub_with_a_guest();
+    let second = add_broadcast_test_guest(&mut hub, 2);
+    let alias = horizon_core::chunk_alias::LevelAlias::new(Some(Arc::new(
+        horizon_core::chunk_alias::RepeatX(64),
+    )));
+    hub.level_alias = alias.clone();
+    // One beside the stored chunk, one a period east of it.
+    for (i, lap) in [(0, 0), (1, 1)] {
+        hub.guests.update(i, |g| {
+            g.position = [f64::from(lap * 1024) + 5.5, 64.0, 5.5];
+            g.sent_chunks.insert((lap * 64, 0));
+        });
+    }
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    world.set_alias(alias);
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.lit = true;
+    world.chunks.insert((0, 0), Arc::new(chunk));
+    let ids = |rx: &std::sync::mpsc::Receiver<crate::lan::Out>| {
+        let mut ids = Vec::new();
+        while let Ok(out) = rx.try_recv() {
+            if let crate::lan::Out::Packet(body) = out {
+                ids.push(horizon_protocol::buf::Reader::new(&body).varint().unwrap());
+            }
+        }
+        ids
+    };
+    for x in [1, 1025] {
+        world.block_log = Some(vec![(x, 64, 3)]);
+        hub.broadcast_block_changes(&mut world);
+        for rx in [&first, &second] {
+            assert_eq!(ids(rx), [BLOCK_UPDATE], "a block changed at {x}");
+        }
+    }
+    world.light_log = Some(
+        [((0, 0), crate::section_mask::SectionMask::single(2))]
+            .into_iter()
+            .collect(),
+    );
+    hub.broadcast_light_changes(&mut world);
+    for rx in [&first, &second] {
+        assert_eq!(ids(rx), [LIGHT_UPDATE]);
+    }
+    world.bulk_log.insert((0, 0));
+    hub.broadcast_block_changes(&mut world);
+    for rx in [&first, &second] {
+        assert_eq!(ids(rx), [LEVEL_CHUNK_WITH_LIGHT]);
+    }
 }
 
 /// Queued one-shot fields wait out a change nobody sees, go in one built tag to
@@ -940,6 +999,96 @@ fn guest_rule_tree_comes_from_session_registry() {
     assert!(Arc::ptr_eq(&registry, &hub.rule_registry));
 }
 
+/// A display score reaches only the viewer's client: the objective comes once per slot, then the
+/// display slot and score; a removal is a reset. Uuid 1 is Bob, uuid 2 is Alice.
+#[test]
+fn a_display_score_reaches_that_viewer_only() {
+    let (mut hub, bob) = hub_with_a_guest();
+    let alice = add_alice(&mut hub);
+    sent(&alice);
+    sent(&bob);
+    assert!(hub.set_display_score(2, 0, 1, Some(5), None));
+    let got = sent(&alice);
+    assert!(
+        matches!(&got[0], play::Clientbound::SetObjective(o) if o.method == 0 && o.name == "horizon slot 0")
+    );
+    assert!(
+        matches!(&got[1], play::Clientbound::SetDisplayObjective(d) if d.slot == 0 && d.objective == "horizon slot 0")
+    );
+    assert!(
+        matches!(&got[2], play::Clientbound::SetScore(s) if s.score == 5 && s.objective == "horizon slot 0")
+    );
+    assert_eq!(got.len(), 3);
+    assert!(sent(&bob).is_empty(), "the target's own client is not told");
+    // The objective is made once per slot, but every score reselects the display slot.
+    assert!(hub.set_display_score(2, 0, 1, Some(6), None));
+    let got = sent(&alice);
+    assert!(
+        matches!(&got[0], play::Clientbound::SetDisplayObjective(d) if d.slot == 0 && d.objective == "horizon slot 0")
+    );
+    assert!(
+        matches!(&got[1], play::Clientbound::SetScore(s) if s.score == 6 && s.objective == "horizon slot 0")
+    );
+    assert_eq!(got.len(), 2);
+    // The last score out takes the objective with it and gives the slot back to the world's.
+    assert!(hub.set_display_score(2, 0, 1, None, Some("world".into())));
+    let got = sent(&alice);
+    assert!(
+        matches!(&got[0], play::Clientbound::ResetScore(r) if r.objective.as_deref() == Some("horizon slot 0"))
+    );
+    assert!(
+        matches!(&got[1], play::Clientbound::SetObjective(o) if o.method == 1 && o.name == "horizon slot 0")
+    );
+    assert!(
+        matches!(&got[2], play::Clientbound::SetDisplayObjective(d) if d.slot == 0 && d.objective == "world")
+    );
+    // Only the Tab list and below-name slots; a player who is not on is refused.
+    assert!(!hub.set_display_score(2, 1, 1, Some(1), None));
+    assert!(!hub.set_display_score(2, 0, 7, Some(1), None));
+    // A rejoined client starts without the objective, so it is made again.
+    let index = hub.guests.iter().position(|g| g.uuid == 2).unwrap();
+    hub.remove_guest(index, "left");
+    let alice = add_alice(&mut hub);
+    sent(&alice);
+    assert!(hub.set_display_score(2, 0, 1, Some(7), None));
+    assert_eq!(sent(&alice).len(), 3);
+}
+
+/// The objective-creation state travels with the guest to another hub, so the receiving hub does
+/// not recreate an objective the client holds; a fresh connection does get it again.
+#[test]
+fn a_handed_off_display_objective_is_remade_only_after_a_reconnect() {
+    let (mut hub, _bob) = hub_with_a_guest();
+    let alice = add_alice(&mut hub);
+    assert!(hub.set_display_score(2, 0, 1, Some(5), None));
+    sent(&alice);
+    let (mut other, _other_bob) = hub_with_a_guest();
+    other.guests.extend(hub.lend_guest(2));
+    assert!(other.set_display_score(2, 0, 1, Some(6), None));
+    let got = sent(&alice);
+    assert!(
+        !got.iter()
+            .any(|p| matches!(p, play::Clientbound::SetObjective(_)))
+    );
+    assert!(
+        matches!(&got[0], play::Clientbound::SetDisplayObjective(d) if d.slot == 0 && d.objective == "horizon slot 0")
+    );
+    assert!(
+        matches!(&got[1], play::Clientbound::SetScore(s) if s.score == 6 && s.objective == "horizon slot 0")
+    );
+    assert_eq!(got.len(), 2);
+    let index = other.guests.iter().position(|g| g.uuid == 2).unwrap();
+    other.remove_guest(index, "left");
+    let alice = add_alice(&mut other);
+    sent(&alice);
+    assert!(other.set_display_score(2, 0, 1, Some(7), None));
+    let got = sent(&alice);
+    assert!(
+        matches!(&got[0], play::Clientbound::SetObjective(o) if o.method == 0 && o.name == "horizon slot 0")
+    );
+    assert_eq!(got.len(), 3);
+}
+
 /// Every packet the guest was sent, decoded.
 fn sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<play::Clientbound> {
     rx.try_iter()
@@ -1002,6 +1151,8 @@ fn a_list_name_replaces_the_tab_list_name_and_goes_back() {
     let (mut hub, bob) = hub_with_a_guest();
     let alice = add_alice(&mut hub);
     hub.nicknames.insert(1, "Bobby".into());
+    hub.publish_roster();
+    hub.sync_tab_lists();
     let names = |rx: &std::sync::mpsc::Receiver<crate::lan::Out>| {
         sent(rx)
             .into_iter()
@@ -1029,7 +1180,9 @@ fn a_list_name_replaces_the_tab_list_name_and_goes_back() {
         assert_eq!(names(rx), [(1, Some(Some(bobby_tag.clone())))]);
     }
     // A viewer Bob is hidden from gets nothing; Bob's own client still does.
-    hub.hidden.insert(1, 3);
+    hub.set_hidden(1, Some(3));
+    hub.sync_tab_lists();
+    let _ = (sent(&bob), sent(&alice));
     hub.set_list_name(1, Some(red.clone()));
     assert_eq!(names(&bob), [(1, Some(Some(red_tag)))]);
     assert!(names(&alice).is_empty(), "no entry, no update");
@@ -1952,11 +2105,10 @@ fn held_network_guests_keep_level_updates_without_including_fake_actors() {
         param: 1.0,
     });
     hub.broadcast_level(&packet);
-    hub.broadcast_watching(&packet);
     hub.broadcast(&packet);
     assert_eq!(
         rx.try_iter().count(),
-        2,
+        1,
         "held guests watch but are not placed online players"
     );
     assert_eq!(fake_rx.try_iter().count(), 0);
@@ -2002,6 +2154,7 @@ fn fake_is_not_advertised_in_player_latency_updates() {
     fake.kind = super::super::guest::GuestKind::Fake;
     fake.placed = true;
     hub.guests.push(fake);
+    hub.publish_roster();
     assert_eq!(hub.online_count(), 1);
     let reply = hub.list_reply(false);
     let Some(Tag::List(args)) = reply.get("with") else {
@@ -2312,6 +2465,10 @@ fn a_named_effect_particle_is_sent_only_to_horizon_clients() {
 #[test]
 fn a_new_chat_session_waits_behind_chat_the_mods_hold() {
     let (mut hub, rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.placed = true);
+    hub.publish_roster();
+    hub.sync_tab_lists();
+    let _ = sent(&rx);
     let update = || play::PlayerInfoUpdate {
         actions: 2,
         entries: vec![play::PlayerInfo {
@@ -4059,6 +4216,19 @@ fn memory_connection_first_view_sends_every_ready_column() {
         hub.next_batch(0, &world, None).is_none(),
         "the tick after placement still waits"
     );
+    let memory = hub.guests[0].address;
+    hub.guests.update(0, |g| {
+        g.brand = "horizon".into();
+        g.address = ([127, 0, 0, 1], 1).into();
+    });
+    assert!(
+        hub.next_batch(0, &world, None).is_some(),
+        "a Horizon client's chunks do not wait"
+    );
+    hub.guests.update(0, |g| {
+        g.brand = String::new();
+        g.address = memory;
+    });
 
     hub.ticks = 3;
     hub.guests.update(0, |g| {

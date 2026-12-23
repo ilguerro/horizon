@@ -171,6 +171,10 @@ pub(super) trait Entity: EntityRules {
     fn is_removed(&self) -> bool {
         false
     }
+    /// `Entity.isSpectator` (a player in spectator mode).
+    fn is_spectator(&self) -> bool {
+        false
+    }
     /// `instanceof LivingEntity`.
     fn is_living(&self) -> bool {
         false
@@ -1125,7 +1129,13 @@ impl Game<'_> {
         entity_boxes: &[Aabb],
         client: bool,
         splash: &mut impl FnMut(horizon_client::entities::ItemSplash),
-    ) -> (bool, bool, super::ahead::Landed, Option<Vec3>, Vec<BlockPos>) {
+    ) -> (
+        bool,
+        bool,
+        super::ahead::Landed,
+        Option<Vec3>,
+        Vec<BlockPos>,
+    ) {
         let no_physics = escape_speed.is_some();
         let (step, landed) = self
             .item_tables()
@@ -1169,10 +1179,16 @@ impl Game<'_> {
             }
         }
         let mut bubble_surfaces = Vec::new();
-        let alive = self
-            .item_tables()
-            .settle_item(item, no_physics, step, splash, &mut bubble_surfaces);
-        (alive, false, landed, step.original_movement(), bubble_surfaces)
+        let alive =
+            self.item_tables()
+                .settle_item(item, no_physics, step, splash, &mut bubble_surfaces);
+        (
+            alive,
+            false,
+            landed,
+            step.original_movement(),
+            bubble_surfaces,
+        )
     }
 }
 
@@ -1781,13 +1797,10 @@ impl Game<'_> {
             .chain(self.crystals.iter().map(|e| e.id))
             .chain(self.dragon.iter().map(|e| e.id))
             .chain(
-                self.dragon
-                    .iter()
-                    .filter(|dragon| dragon.id != 0)
-                    .flat_map(|dragon| {
-                        (0..dragon.parts.len())
-                            .filter_map(move |offset| dragon.id.checked_add(offset as u32 + 1))
-                    }),
+                self.dragon.iter().filter(|dragon| dragon.id != 0).flat_map(|dragon| {
+                    (0..dragon.parts.len())
+                        .filter_map(move |offset| dragon.id.checked_add(offset as u32 + 1))
+                }),
             )
             .chain(self.ominous_spawners.iter().map(|e| e.id))
             .chain(self.resident_entities.knots.iter().map(|e| e.id))
@@ -1846,7 +1859,7 @@ impl Game<'_> {
         });
 
         // Off-walk entity lists (all lists encoded outside `entity_lists!` plus non-saveable kinds).
-        if let Some(d) = self.dragon.as_ref() {
+        for d in self.dragon.iter() {
             out.push(SaveEntityEntry {
                 id: d.id,
                 kind: Cow::Borrowed("minecraft:ender_dragon"),
@@ -2198,6 +2211,9 @@ impl Entity for Mob {
     }
     fn is_removed(&self) -> bool {
         self.removed
+    }
+    fn is_spectator(&self) -> bool {
+        self.extra.spectator
     }
     fn is_living(&self) -> bool {
         true
@@ -3401,6 +3417,8 @@ mod portal_bounds_tests {
             water_slowdown: 0.8,
             air_speed: 0.02,
             baby_scale: 0.5,
+            always_baby: false,
+            experience_multiplier: 1.0,
             head_rot_speed: 10.0,
             max_head_x_rot: 40.0,
             max_head_y_rot: 180.0,

@@ -1700,6 +1700,11 @@ impl Game<'_> {
     /// entity is saved and removed, and waits for its dimension to load.
     fn remove_portal_vehicle_tree(&mut self, root: u32) {
         let tree = self.passenger_tree(root);
+        // The tree leaves this level as `Entity.changeDimension` does, its
+        // riders with it.
+        for id in &tree {
+            self.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
+        }
         self.mobs.retain(|m| !tree.contains(&m.id));
         self.persist.off_level.retain(|id, _| !tree.contains(id));
         self.boats.retain(|b| !tree.contains(&b.id));
@@ -1791,6 +1796,8 @@ impl Game<'_> {
             super::persist::write_attachments(&mut tag, id, &self.entity_attachments);
             let state = self.take_transferred_entity_state(id);
             // Remove only the resident body: no death, drops, or discard effects.
+            // It leaves the level as `Entity.changeDimension` does.
+            self.note_leave(id, mod_api::LeaveReason::ChangedDimension, None);
             match target {
                 Target::Stand(_) => self.armor_stands.retain(|e| e.id != id),
                 Target::Frame(_) => self.item_frames.retain(|e| e.id != id),
@@ -1800,7 +1807,9 @@ impl Game<'_> {
                 Target::Other(_) => self.others.retain(|e| e.id != id),
                 Target::Fangs(_) => self.fangs.list.retain(|e| e.id != id),
                 Target::Crystal(_) => self.crystals.retain(|e| e.id != id),
-                Target::Dragon(_) => self.discard_resident_dragon(),
+                Target::Dragon(id) => {
+                    self.remove_resident_dragon(id);
+                }
                 Target::Spawner(_) => self.ominous_spawners.retain(|e| e.id != id),
                 Target::Cloud(_) => self.breath_clouds.retain(|e| e.id != id),
                 _ => unreachable!("lone traveller kind selected above"),
@@ -1866,9 +1875,10 @@ impl Game<'_> {
         };
         super::persist::write_attachments(&mut tag, id, &self.entity_attachments);
         let state = self.take_transferred_entity_state(id);
+        self.note_leave(id, mod_api::LeaveReason::ChangedDimension, None);
         match list {
             List::Item => {
-                self.remove_dropped(i);
+                self.remove_dropped_for(i, mod_api::LeaveReason::ChangedDimension);
                 self.detach_entity(id);
             }
             List::Tnt => {
@@ -2170,7 +2180,12 @@ impl Game<'_> {
                 match exit {
                     Exit::Found(exit) => {
                         let (at, rotation) = self.arrival(&plan, exit);
-                        (at, rotate_y(motion, -rotation), [yaw + rotation, pitch], 0.0)
+                        (
+                            at,
+                            rotate_y(motion, -rotation),
+                            [yaw + rotation, pitch],
+                            0.0,
+                        )
                     }
                     // A region's arrival whose exit has waited past `ARRIVAL_STUCK_TICKS` for ground the region
                     // does not hold lands at the portal closest to its approximate exit (or there) in the region's
@@ -2937,12 +2952,18 @@ mod tests {
             Some(Tag::List(riders)) => riders,
             other => panic!("passengers lost: {other:?}"),
         };
-        assert_eq!(horizon_client::entity_nbt::rotation(&riders[0]), [40.0, 90.0]);
+        assert_eq!(
+            horizon_client::entity_nbt::rotation(&riders[0]),
+            [40.0, 90.0]
+        );
         let nested = match riders[0].get("Passengers") {
             Some(Tag::List(nested)) => nested,
             other => panic!("nested passenger lost: {other:?}"),
         };
-        assert_eq!(horizon_client::entity_nbt::rotation(&nested[0]), [25.0, 25.0]);
+        assert_eq!(
+            horizon_client::entity_nbt::rotation(&nested[0]),
+            [25.0, 25.0]
+        );
         assert_eq!(
             horizon_client::entity_nbt::position(&riders[0]),
             Some(Vec3::new(65.0, 50.0, 67.0))
@@ -2953,13 +2974,7 @@ mod tests {
     fn resolved_arrival_keeps_source_cooldown() {
         for cooldown in [2, 10, 300] {
             let mut tag = Tag::compound([("PortalCooldown", Tag::Int(cooldown))]);
-            set_arrival_pose(
-                &mut tag,
-                Vec3::ZERO,
-                Vec3::ZERO,
-                [90.0, 0.0],
-                [90.0, 0.0],
-            );
+            set_arrival_pose(&mut tag, Vec3::ZERO, Vec3::ZERO, [90.0, 0.0], [90.0, 0.0]);
             assert_eq!(tag.get("PortalCooldown"), Some(&Tag::Int(cooldown)));
             assert_eq!(horizon_client::entity_nbt::position(&tag), Some(Vec3::ZERO));
         }

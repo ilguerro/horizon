@@ -45,7 +45,7 @@ MOD_API_GEN = [
     "crates/horizon-mod-api", "crates/horizon-mod-api-macros", "crates/horizon-mod-package/src",
     "crates/horizon-mod-render", "crates/horizon-mod-runtime/src", "crates/horizon-mod-vocab/behaviours",
     "crates/horizon-mod-vocab/src", "crates/horizon-world", "packaging/executable_link.rs",
-    "tools/layering/mod_vocab_state.json",
+    "tools/layering/mod_vocab_state.json", "crates/horizon-mod-surface/compatible-codecs.txt",
 ]
 READERS = {
     "cargo-horizon-mod": [
@@ -138,6 +138,7 @@ NOT_READS = {
         "crates/horizon-client/src/lib.rs",
         "crates/horizon-engine-slots/Cargo.toml",
         "crates/horizon-mod-api-gen/internals.txt",
+        "docs/design/mod-api/struct-kinds.md",
     },
     "horizon-world": {"Cargo.lock"},
 }

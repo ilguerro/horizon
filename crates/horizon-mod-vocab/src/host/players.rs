@@ -492,6 +492,23 @@ pub trait PlayersClientHost {
     #[access(ClientSetup)]
     fn local_inventory(&self) -> Option<Vec<Option<ItemStack>>>;
     /// Side: client.
+    /// The local player's synced progress on advancement `id`, as the same
+    /// [`AdvancementProgress`] snapshot the server read
+    /// `player_advancement_progress` returns: the criteria the client holds, in
+    /// the order it holds them, each with its stored grant date
+    /// (`yyyy-MM-dd HH:mm:ss Z`) or `None`, the requirement groups, the number
+    /// of satisfied groups, and `done`; an empty requirements list is not
+    /// done. A held but untouched advancement returns every criterion with
+    /// `obtained_at: None`, `completed_requirements == 0`, and `done == false`.
+    /// `None` outside a logged-in client world, before the tree is sent, and
+    /// for an id the client does not hold: unknown, withheld, removed, or
+    /// dropped because its parent chain never reached a root. `None` means
+    /// unknown here, never not started. It reads only what the server already
+    /// sent this client, sends no packet, and grants or revokes nothing. The
+    /// snapshot is owned: later packets do not change one already read.
+    #[access(ClientSetup)]
+    fn local_advancement_progress(&self, id: &Identifier) -> Option<AdvancementProgress>;
+    /// Side: client.
     /// Whether the local player glides with an elytra (`Player.isFallFlying`): the shared
     /// fall-flying flag, which the server owns and syncs back. False outside a logged-in client
     /// world; it reads this window's player and sends nothing.
@@ -1378,6 +1395,23 @@ pub trait PlayersBackendMut {
         player: PlayerRef,
         name: Option<Text>,
     ) -> Result<bool, TextFormError>;
+    /// Side: server.
+    /// Shows `score` under the name of `target` in `viewer`'s client only: in the Tab list next to
+    /// the name (`slot` 0, vanilla `DisplaySlot.LIST`) or under the name in the world (`slot` 2,
+    /// `BELOW_NAME`). Any other slot is refused with false. Only that client holds the objective
+    /// (`ClientboundSetObjectivePacket`, `SetDisplayObjective`, `SetScore`): the scoreboard,
+    /// `/scoreboard` and the other players don't see it. `Some` sets the number, `None` takes the
+    /// target's number out of that slot. TAB-style layouts use it per viewer; Paper has no
+    /// per-viewer display slot. False when either player is not online, the viewer is a fake
+    /// player (no client) or `slot` is not 0 or 2.
+    #[access(WorldOnly)]
+    fn player_set_display_score(
+        &mut self,
+        viewer: PlayerRef,
+        slot: u8,
+        target: PlayerRef,
+        score: Option<i32>,
+    ) -> bool;
     /// Side: server.
     /// Spawns a client-only entity of `kind` (a type such as `minecraft:shulker` or
     /// `minecraft:block_display`) at `pos` for `viewer`'s client alone: an `AddEntity` to that one

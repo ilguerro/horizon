@@ -2178,20 +2178,11 @@ fn mob_from_nbt_at(
             // A mount's rolled health and speed stay attribute bases, which the server syncs.
             let equine = crate::mobs::equine::is_equine(m.species());
             match id.as_str() {
-                "minecraft:max_health" if equine => crate::mobs::finalize::set_base(
-                    &mut m,
-                    crate::mobs::finalize::Attr::MaxHealth,
-                    v,
-                ),
-                "minecraft:movement_speed" if equine => crate::mobs::finalize::set_base(
-                    &mut m,
-                    crate::mobs::finalize::Attr::MovementSpeed,
-                    v,
-                ),
                 // A saved base other than the type's default is the
                 // attribute's base, which `/attribute ... base get` reads.
                 "minecraft:max_health"
-                    if cube
+                    if equine
+                        || cube
                         || crate::mobs::finalize::default_value(
                             &m,
                             crate::mobs::finalize::Attr::MaxHealth,
@@ -2211,7 +2202,8 @@ fn mob_from_nbt_at(
                     m.attrs.max_health = v as f32
                 }
                 "minecraft:movement_speed"
-                    if cube
+                    if equine
+                        || cube
                         || crate::mobs::finalize::default_value(
                             &m,
                             crate::mobs::finalize::Attr::MovementSpeed,
@@ -2855,7 +2847,7 @@ fn mob_from_nbt_at(
         read_villager(&mut m, tag);
         let xp = number(tag.get("Xp")).unwrap_or(0) as i32;
         if xp != 0 {
-            m.extra.trade.get_or_insert_with(Default::default).xp = xp;
+            m.extra.trade.get_or_insert_default().xp = xp;
         }
         crate::mobs::zombie_villager::read_nbt(&mut m, tag);
     }
@@ -5484,6 +5476,38 @@ mod mob_hidden_speed_tests {
     }
     fn saved(m: &Mob) -> Tag {
         mob_to_nbt(m, [202, 0, 0, 1], None, None, |_| None)
+    }
+    /// `LivingEntity`'s impulse context saves whole: a mob loaded with a
+    /// grace and an impact point keeps both, saving writes both back, and
+    /// a context that has since ended leaves no stale impact key behind
+    /// even when the save starts from the compound it was loaded with.
+    #[test]
+    fn a_saved_impulse_context_comes_back_and_an_ended_one_leaves_no_impact_point() {
+        let input = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:pig",Pos:[2.5d,200d,4.5d],Health:10f,current_impulse_context_reset_grace_time:17,current_explosion_impact_pos:[1.5d,60.0d,-2.5d]}"#).unwrap().0;
+        let mut m = mob_from_nbt(&input, &types(), 7, None).unwrap();
+        assert_eq!(m.impulse_grace_time, 17);
+        assert_eq!(
+            m.impulse_impact_pos,
+            Some(Vec3::new(1.5, 60.0, -2.5)),
+            "the impact point loads with the grace"
+        );
+        let tag = saved(&m);
+        assert_eq!(
+            tag.get("current_impulse_context_reset_grace_time"),
+            Some(&Tag::Int(17))
+        );
+        assert_eq!(
+            read_doubles::<3>(tag.get("current_explosion_impact_pos")),
+            Some([1.5, 60.0, -2.5]),
+            "and saves back beside it"
+        );
+        m.impulse_impact_pos = None;
+        let tag = mob_to_nbt(&m, [202, 0, 0, 1], Some(&input), None, |_| None);
+        assert_eq!(
+            tag.get("current_explosion_impact_pos"),
+            None,
+            "an ended context drops the raw compound's stale impact point"
+        );
     }
     #[test]
     fn loaded_speed_fallback_survives_a_no_raw_save() {

@@ -1886,6 +1886,8 @@ impl Game<'_> {
                 if destroyed {
                     match self.refresh_entity_handle(entity, handle) {
                         Some(EntityHandle::Item(i)) => {
+                            let id = self.dropped[i].id;
+                            self.note_leave(id, mod_api::LeaveReason::Discarded, None);
                             self.dropped.remove(i);
                         }
                         Some(EntityHandle::Orb(i)) => {
@@ -2533,7 +2535,7 @@ impl Game<'_> {
                 self.spawn_orbs(pos.map(|v| f64::from(v) + 0.5), xp);
             }
         }
-        let before = (drops && super::storage::is_shulker_box(&name))
+        let before = (drops && self.res.behaviours().is_shulker_box(state))
             .then(|| self.provenance_block_departure(pos))
             .flatten();
         if drops {
@@ -2597,6 +2599,10 @@ impl Game<'_> {
                     .blocks
                     .push(ExplosionBlockDrops { pos, state, pieces });
             }
+        }
+        // A mod's box that dropped nothing to carry them spills its contents.
+        for stack in self.pending.take_leftover(pos, &name) {
+            self.pop_resource(pos, stack);
         }
         self.pending.clear(pos);
         self.notify_block_exploded(pos, state, explosion);
@@ -3359,6 +3365,8 @@ mod tests {
             water_slowdown: 0.8,
             air_speed: 0.02,
             baby_scale: 0.5,
+            always_baby: false,
+            experience_multiplier: 1.0,
             head_rot_speed: 10.0,
             max_head_x_rot: 40.0,
             max_head_y_rot: 75.0,
@@ -3979,7 +3987,9 @@ mod shulker_lock_drop_tests {
             (7, 3, "chest", true, "command"),
             (7, 11, "crafter", true, "command"),
         ] {
-            let shulker = kind.ends_with("shulker_box");
+            // The fixture's own list of shulker boxes: the expectation is the test's,
+            // not the code's under test.
+            let shulker = matches!(kind, "shulker_box" | "red_shulker_box");
             let mut fields = Vec::new();
             if shulker {
                 fields.push("CustomName:\"Box\"");

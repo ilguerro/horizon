@@ -151,7 +151,7 @@ fn add_sand(game: &mut Game<'_>) -> u32 {
         .default_state("minecraft:sand")
         .unwrap();
     let at = Vec3::new(40.5, 64.2, 8.5);
-    let damage = horizon_client::falling_block::Damage::falling(&game.res.facts().get(state).name);
+    let damage = horizon_client::falling_block::Damage::falling(false, false);
     game.next_entity += 1;
     let id = game.next_entity;
     game.falling.push(FallingBlock {

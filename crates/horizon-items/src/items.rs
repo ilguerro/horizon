@@ -18,7 +18,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 mod loot_conditions;
@@ -204,6 +204,9 @@ pub struct ItemInfo {
     /// Prototype damage, cached when default components are loaded.
     pub damage: i32,
     pub block: Option<BlockStateId>,
+    /// `Block.byItem(item) instanceof ShulkerBoxBlock`: such an item never goes
+    /// inside a container item, whatever its id.
+    pub places_shulker_box: bool,
     pub tool: Vec<ToolRule>,
     pub tool_default_speed: f32,
     /// The `tool` component's `damage_per_block`, when the item has the
@@ -818,7 +821,7 @@ pub enum TagRegistry {
 }
 /// Every tag's contents in `TagLoader.tryBuildTag` order (a `LinkedHashSet`).
 /// `overlay` adds a world's data packs over the game's own tag files.
-pub(crate) fn load_tag_lists(
+pub fn load_tag_lists(
     root: &Path,
     kind: &str,
     overlay: &PackOverlay,
@@ -830,17 +833,22 @@ pub(crate) fn load_tag_lists(
         crate::content_namespaces::tag_namespaces(root)
     };
     let definitions = load_tag_definitions(root, &namespaces, kind, overlay);
-    // The instrument registry is data-driven, so its members are the
-    // instruments the packs define (`load_instruments`), not a frozen
-    // export's: a tag element naming no loaded instrument is missing like
-    // any other registry's (`ElementLookup.fromFrozenRegistry` over the
-    // registry being built). A root carrying no instrument files at all
-    // keeps every element, as a root without the export does above.
-    let known = if kind == "instrument" {
-        let ids: HashSet<String> = load_instruments(root, overlay).into_keys().collect();
-        (!ids.is_empty()).then_some(ids)
-    } else {
-        frozen_registry_ids(root, kind)
+    let known = match kind {
+        // The instrument registry is data-driven, so its members are the
+        // instruments the packs define (`load_instruments`), not a frozen
+        // export's: a tag element naming no loaded instrument is missing like
+        // any other registry's (`ElementLookup.fromFrozenRegistry` over the
+        // registry being built). A root carrying no instrument files at all
+        // keeps every element, as a root without the export does above.
+        "instrument" => {
+            let ids: HashSet<String> = load_instruments(root, overlay).into_keys().collect();
+            (!ids.is_empty()).then_some(ids)
+        }
+        "block" | "item" | "fluid" | "entity_type" | "block_entity_type" | "potion"
+        | "game_event" => {
+            horizon_world::tag_layers::frozen_registry_ids(root, &[kind]).remove(kind)
+        }
+        _ => None,
     };
     Ok(definitions
         .build_resources(|id| {
@@ -963,106 +971,6 @@ pub fn load_tag_definitions_with(
         }
     }
     definitions
-}
-/// The fluids the loaded mods declared with `declare_fluid`, plugged in by
-/// the game layer at startup (an engine crate cannot depend on the mod
-/// vocabulary): a tank-only fluid is in no registry export, but vanilla
-/// registers every declared fluid, so a fluid tag may name it.
-static DECLARED_FLUIDS: OnceLock<fn() -> Vec<String>> = OnceLock::new();
-
-/// Install the declared-fluids source once; a second installation keeps
-/// the first.
-pub fn install_declared_fluids(source: fn() -> Vec<String>) {
-    let _ = DECLARED_FLUIDS.set(source);
-}
-
-fn declared_fluid_ids() -> Vec<String> {
-    DECLARED_FLUIDS
-        .get()
-        .map_or_else(Vec::new, |source| source())
-}
-
-/// The ids of the built-in registry `kind`'s tags name, which a tag's
-/// elements are checked against (`ElementLookup.fromFrozenRegistry`): the
-/// blocks, items and fluids of `command-registries.json`, which content mods'
-/// join, the entity types of `entity-types.json` and the block entity types of
-/// `registries.json`, which hold the mods' too, and the bootstrap potions. None
-/// for a data-driven registry, or a root without the export: then every element
-/// is taken.
-fn frozen_registry_ids(root: &Path, kind: &str) -> Option<HashSet<String>> {
-    let qualify = |id: &str| {
-        if id.contains(':') {
-            id.to_owned()
-        } else {
-            format!("minecraft:{id}")
-        }
-    };
-    if kind == "potion" {
-        // The potion registry is frozen at bootstrap (`Potions.bootstrap`):
-        // a tag entry naming no registered potion is omitted when optional
-        // and fails its tag when required, as for the other frozen kinds.
-        // An explicit `options` id or list in a loot function is not a tag
-        // entry and is unaffected.
-        return Some(
-            horizon_world::loot::VANILLA_POTIONS
-                .iter()
-                .copied()
-                .map(str::to_owned)
-                .collect(),
-        );
-    }
-    if kind == "entity_type"
-        && let Ok(bytes) = fs::read(root.join("entity-types.json"))
-    {
-        let rows: HashMap<String, serde::de::IgnoredAny> = serde_json::from_slice(&bytes)
-            .inspect_err(|e| log::warn!("Horizon: entity-types.json is unreadable: {e}"))
-            .ok()?;
-        return Some(rows.keys().map(|id| qualify(id)).collect());
-    }
-    if kind == "block_entity_type"
-        && let Ok(bytes) = fs::read(root.join("registries.json"))
-    {
-        #[derive(serde::Deserialize)]
-        struct Registry {
-            #[serde(default)]
-            entries: HashMap<String, serde::de::IgnoredAny>,
-        }
-        let rows: HashMap<String, Registry> = serde_json::from_slice(&bytes)
-            .inspect_err(|e| log::warn!("Horizon: registries.json is unreadable: {e}"))
-            .ok()?;
-        if let Some(registry) = rows.get("minecraft:block_entity_type") {
-            return Some(registry.entries.keys().map(|id| qualify(id)).collect());
-        }
-    }
-    if !matches!(
-        kind,
-        "block" | "item" | "fluid" | "entity_type" | "block_entity_type"
-    ) {
-        return None;
-    }
-    #[derive(serde::Deserialize)]
-    struct Export<'a> {
-        #[serde(borrow, default)]
-        by_registry: HashMap<String, &'a serde_json::value::RawValue>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Ids {
-        ids: Vec<String>,
-    }
-    let bytes = fs::read(root.join("command-registries.json")).ok()?;
-    let export: Export = serde_json::from_slice(&bytes)
-        .inspect_err(|e| log::warn!("Horizon: command-registries.json is unreadable: {e}"))
-        .ok()?;
-    let ids: Ids =
-        serde_json::from_str(export.by_registry.get(&format!("minecraft:{kind}"))?.get()).ok()?;
-    let mut known: HashSet<String> = ids.ids.iter().map(|id| qualify(id)).collect();
-    if kind == "fluid" {
-        // A tank-only fluid a mod declared with `declare_fluid` is in no
-        // export, but vanilla registers every declared fluid, so a tag may
-        // name it (`c:steam` and its kin).
-        known.extend(declared_fluid_ids());
-    }
-    Some(known)
 }
 /// An entity type id or `#tag` as the set of entity type ids it names.
 fn entity_spec(tags: &HashMap<String, HashSet<String>>, spec: &str) -> HashSet<String> {
@@ -1200,6 +1108,11 @@ impl Items {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         }
+        for info in Arc::make_mut(&mut items.items).values_mut() {
+            if let Some(block) = info.block {
+                info.places_shulker_box = facts.get(block).has_class("ShulkerBoxBlock");
+            }
+        }
         Ok(items)
     }
     /// Every item's defaults, tags and block-to-item identities, without
@@ -1315,6 +1228,11 @@ impl Items {
                     max_damage: c["minecraft:max_damage"].as_u64().unwrap_or(0) as u32,
                     damage: c["minecraft:damage"].as_i64().unwrap_or(0).max(0) as i32,
                     block: block_for_item.get(name.as_str()).copied(),
+                    // A catalog places no block: vanilla's shulker boxes are
+                    // known by id, and `load` asks every placed block instead.
+                    places_shulker_box: name
+                        .strip_prefix("minecraft:")
+                        .is_some_and(|path| path.ends_with("shulker_box")),
                     tool,
                     tool_default_speed: c["minecraft:tool"]["default_mining_speed"]
                         .as_f64()
@@ -3803,7 +3721,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                         })
                     };
                     let data = stack.data_mut();
-                    let explosion = data.firework_explosion.get_or_insert_with(Default::default);
+                    let explosion = data.firework_explosion.get_or_insert_default();
                     if let Some(shape) = f["shape"].as_str() {
                         explosion.shape = crate::firework::FireworkShape::from_name(shape);
                     }
